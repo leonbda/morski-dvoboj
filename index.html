@@ -13,7 +13,7 @@ header,nav,footer{display:flex;align-items:center;justify-content:space-between}
 }
 </style>
 <header>⚓ MORSKI DVOBOJ <small id="statusLine">ZA DVOJE</small></header><main id="app"></main>
-<script src="qr.js"></script><script src="peer.js"></script><script>
+<script src="qr.js"></script><script src="mqtt.min.js"></script><script>
 const $=id=>document.getElementById(id), app=$('app')
 const inviteId=new URLSearchParams(location.search).get('join')
 const valid=id=>/^[a-z0-9-]{12,60}$/i.test(id)
@@ -21,9 +21,9 @@ const fragment=location.hash.slice(1).replace(/\/join$/,'')
 const joining=valid(inviteId)||(valid(fragment)&&location.hash.endsWith('/join'))
 const room=valid(inviteId)?inviteId:valid(fragment)?fragment:crypto.randomUUID()
 const base=location.href.split(/[?#]/)[0]
-history.replaceState(null,'',base+'?v=4#'+room)
+history.replaceState(null,'',base+'?v=5#'+room)
 const key='dvoboj-'+room,sizes=[5,4,3,3,2]
-let me,peer,c,s,own=false,online=false
+let me,s,own=false,online=false
 function fleet(){
  let f=[]
  for(let n of sizes)for(;;){
@@ -33,11 +33,12 @@ function fleet(){
  }
  return f
 }
-function fresh(t=0){return {f:[fleet(),fleet()],ready:[false,false],shots:[[],[]],turn:t,start:t,msg:'',win:null,rev:crypto.randomUUID()}}
+function fresh(t=0){return {round:crypto.randomUUID(),seq:0,f:[fleet(),fleet()],ready:[false,false],shots:[[],[]],turn:t,start:t,msg:'',win:null,rev:crypto.randomUUID()}}
 function down(j,r){return r.every(x=>s.shots[j].includes(x))}
 function left(j){return s.f[j].filter(r=>!down(j,r)).length}
-function applyAction(i,a,x,rev){
- if(!s||rev!==s.rev)return
+function applyAction(i,a,x,rev,round){
+ if(!s||(rev!==s.rev&&!(a==="ready"&&round===s.round)))return
+ const seq=s.seq||0
  let j=1-i
  if(a==='again'&&s.win!==null)s=fresh(1-s.start)
  else if(!s.ready[i]&&a==='mix')s.f[i]=fleet()
@@ -49,39 +50,78 @@ function applyAction(i,a,x,rev){
  if(!r)s.turn=j
  if(!left(j))s.win=i
  }else return
+ s.seq=seq+1
  s.rev=crypto.randomUUID()
  localStorage.setItem(key,JSON.stringify(s))
  sync();draw()
 }
-function sync(){if(c?.open)c.send(s)}
-function act(a,x){if(!online)return
- if(me)c.send({a,x,rev:s.rev});else applyAction(0,a,x,s.rev)}
-function bind(link){
- c=link
- link.on('open',()=>{if(c!==link)return link.close()
- online=true;if(!me)sync();draw()})
- link.on('data',v=>{if(c!==link)return
- if(me){s=v;draw()}else applyAction(1,v.a,v.x,v.rev)})
- function lost(){if(c===link){online=false;c=null;draw()}}
- link.on('close',lost);link.on('error',lost)
- setTimeout(()=>{if(!link.open){lost();link.close()}},8000)
+
+const links=[], enc=new TextEncoder()
+let secret,channel,lastSeen=0,started,timeout=false
+async function send(value){
+ if(!links.some(l=>l.connected))return
+ const iv=crypto.getRandomValues(new Uint8Array(12))
+ const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},secret,enc.encode(JSON.stringify({from:me,time:Date.now(),value})))
+ const packet=new Uint8Array(12+bytes.byteLength)
+ packet.set(iv);packet.set(new Uint8Array(bytes),12)
+ for(const l of links)if(l.connected)l.publish(channel+me,packet)
 }
-function start(i){
+function sync(){send(s)}
+function act(a,x){
+ if(!online)return
+ if(me)send({a,x,rev:s.rev,round:s.round})
+ else applyAction(0,a,x,s.rev)
+}
+async function receive(topic,packet){
+ let msg
+ try{
+ const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:packet.slice(0,12)},secret,packet.slice(12))
+ msg=JSON.parse(new TextDecoder().decode(raw))
+ }catch{return}
+ if(msg.from!==1-me||Math.abs(Date.now()-msg.time)>300000)return
+ lastSeen=Date.now()
+ const first=!online
+ online=true;timeout=false
+ const v=msg.value
+ if(me){
+ if(!s||v.seq>s.seq){s=v;draw()}
+ else if(first)draw()
+ }else{
+ if(first)draw()
+ if(v.a)applyAction(1,v.a,v.x,v.rev,v.round)
+ if(first||v.hello)sync()
+ }
+}
+function tick(){
+ if(online&&Date.now()-lastSeen>14000){online=false;started=Date.now();draw()}
+ if(!online&&me&&!timeout&&Date.now()-started>10000){timeout=true;draw()}
+ if(me)send({hello:true})
+}
+async function start(i){
  me=i;sessionStorage.setItem(key,i)
- if(!i)s=JSON.parse(localStorage.getItem(key))||fresh()
- draw()
- peer=new Peer(i?undefined:key,{config:{iceServers:[{urls:'stun:stun.l.google.com:19302'}]}})
- peer.on('connection',l=>{if(me||online)return l.close();bind(l)})
- peer.on('error',e=>{if(e.type==='unavailable-id')$('statusLine').textContent='Kapetan već postoji'
- if(e.type==='peer-unavailable'&&!online)c=null})
- function retry(){if(peer.disconnected&&!peer.destroyed)peer.reconnect()
- if(i&&peer.open&&!c)bind(peer.connect(key,{reliable:true}))}
- peer.on('open',retry);setInterval(retry,2500)
+ if(!i){
+ s=JSON.parse(localStorage.getItem(key))||fresh()
+ s.seq??=0;s.round??=crypto.randomUUID()
+ localStorage.setItem(key,JSON.stringify(s))
+ }
+ started=Date.now();draw()
+ const digest=t=>crypto.subtle.digest('SHA-256',enc.encode(t))
+ secret=await crypto.subtle.importKey('raw',await digest('game/'+room),'AES-GCM',false,['encrypt','decrypt'])
+ channel='md5game/'+Array.from(new Uint8Array(await digest('topic/'+room)),x=>x.toString(16).padStart(2,'0')).join('')+'/'
+ for(const url of ['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt']){
+ const client=mqtt.connect(url,{connectTimeout:7000,reconnectPeriod:3000,keepalive:20})
+ links.push(client)
+ client.on('error',()=>{})
+ client.on('message',receive)
+ client.on('connect',()=>client.subscribe(channel+(1-i),()=>{if(me)tick()}))
+ }
+ setInterval(tick,2500)
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()})
 }
 function draw(){
  $('statusLine').textContent=(me?'IGRAČ 2':'KAPETAN')+(online?' • SPOJENI':' • ČEKANJE')
  if(!online||!s){
- app.innerHTML='<article class="waiting">'+(me?'<h2>Spajanje s kapetanom…</h2>':'<h2>Čekam drugog igrača…</h2><p>Drugim mobitelom skenirajte kod i otvorite link.</p><canvas id="invite"></canvas>')+'<button onclick="back()">Natrag</button></article>'
+ app.innerHTML='<article class="waiting">'+(me?(timeout?'<h2>Veza još nije uspostavljena</h2><p>Ostavite kapetanov ekran otvoren. Pokušavam ponovno…</p><button onclick="location.reload()">Spoji ponovno</button>':'<h2>Spajanje s kapetanom…</h2>'):'<h2>Čekam drugog igrača…</h2><p>Drugim mobitelom skenirajte kod i otvorite link.</p><canvas id="invite"></canvas>')+'<button onclick="back()">Natrag</button></article>'
  if(!me)QRCode.toCanvas($('invite'),base+'?join='+room,{scale:10,margin:4})
  return
  }
