@@ -1,0 +1,87 @@
+<!doctype html><html lang="hr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Morski dvoboj</title>
+<style>
+*{box-sizing:border-box;touch-action:manipulation}body{margin:auto;max-width:480px;min-height:100svh;background:radial-gradient(ellipse at top,#124563,transparent 70%),#051624;color:#eefaff;font:16px system-ui;text-align:center;padding:16px}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between}header{font-weight:900;letter-spacing:1px;font-size:14px}small,p{color:#a7cbda}small{font-size:11px}h1{font-size:40px;line-height:1;margin:24px 0}h2{margin:16px 0 4px}p{margin:6px 0 16px;font-size:14px}button{background:#16415a;color:white;font:700 16px system-ui;border:none;border-radius:14px;padding:14px;cursor:pointer}button:active{transform:scale(.96)}button.hot{background:#53eed0;color:#042737}button:disabled{opacity:.55}nav{gap:8px;margin:12px 0}nav button{flex:1}article{padding-top:8vh}article button{width:100%;margin:5px 0}svg{width:80%;max-width:260px}section{display:grid;grid-template-columns:16px repeat(10,1fr);gap:3px;align-items:center;margin:auto;max-width:54svh}i{font:600 11px system-ui;color:#91bfd5}section button{padding:0;aspect-ratio:1;border-radius:5px;background:#12415e;box-shadow:inset 0 1px #ffffff18;font-size:18px}button.ship{background:#52c9be}button.miss{background:#0e2b40;color:#86aebe}button.hit,button.dead{background:#ff714f;color:#421909;animation:pop .32s}button.dead{background:#983f36;color:white}footer{margin:14px 0;font-size:13px;color:#a7cbda}b{color:#53eed0}@keyframes pop{50%{transform:scale(1.15)}}a{color:#9bc5db;font-size:13px}
+</style>
+<header>⚓ MORSKI DVOBOJ <small id="statusLine">ZA DVOJE</small></header><main id="app"></main>
+<script src="peer.js"></script><script>
+const $=id=>document.getElementById(id), app=$('app')
+if(!/^#[a-z0-9-]{12,60}$/i.test(location.hash))location.replace('#'+crypto.randomUUID())
+const key='dvoboj-'+location.hash.slice(1),sizes=[5,4,3,3,2]
+let me,peer,c,s,own=false,online=false
+function fleet(){
+ let f=[]
+ for(let n of sizes)for(;;){
+ let d=Math.random()<.5?1:10,a=Math.floor(Math.random()*100),r=Array.from({length:n},(_,i)=>a+i*d)
+ if(r.at(-1)>99||d===1&&a%10+n>10||r.some(x=>f.flat().some(y=>Math.abs(x%10-y%10)<2&&Math.abs(Math.floor(x/10)-Math.floor(y/10))<2)))continue
+ f.push(r);break
+ }
+ return f
+}
+function fresh(t=0){return {f:[fleet(),fleet()],ready:[false,false],shots:[[],[]],turn:t,start:t,msg:'',win:null,rev:crypto.randomUUID()}}
+function down(j,r){return r.every(x=>s.shots[j].includes(x))}
+function left(j){return s.f[j].filter(r=>!down(j,r)).length}
+function applyAction(i,a,x,rev){
+ if(!s||rev!==s.rev)return
+ let j=1-i
+ if(a==='again'&&s.win!==null)s=fresh(1-s.start)
+ else if(!s.ready[i]&&a==='mix')s.f[i]=fleet()
+ else if(!s.ready[i]&&a==='ready')s.ready[i]=true
+ else if(a==='fire'&&s.win===null&&s.ready.every(Boolean)&&s.turn===i&&Number.isInteger(x)&&x>=0&&x<100&&!s.shots[j].includes(x)){
+ s.shots[j].push(x)
+ let r=s.f[j].find(r=>r.includes(x))
+ s.msg='ABČDEFGHIJ'.replace('Č','C')[Math.floor(x/10)]+(x%10+1)+' · '+(!r?'Promašaj':down(j,r)?'Potopljen!':'Pogodak!')
+ if(!r)s.turn=j
+ if(!left(j))s.win=i
+ }else return
+ s.rev=crypto.randomUUID()
+ localStorage.setItem(key,JSON.stringify(s))
+ sync();draw()
+}
+function sync(){if(c?.open)c.send(s)}
+function act(a,x){if(!online)return
+ if(me)c.send({a,x,rev:s.rev});else applyAction(0,a,x,s.rev)}
+function bind(link){
+ c=link
+ link.on('open',()=>{if(c!==link)return link.close()
+ online=true;if(!me)sync();draw()})
+ link.on('data',v=>{if(c!==link)return
+ if(me){s=v;draw()}else applyAction(1,v.a,v.x,v.rev)})
+ function lost(){if(c===link){online=false;c=null;draw()}}
+ link.on('close',lost);link.on('error',lost)
+ setTimeout(()=>{if(!link.open){lost();link.close()}},8000)
+}
+function start(i){
+ me=i;sessionStorage.setItem(key,i)
+ if(!i)s=JSON.parse(localStorage.getItem(key))||fresh()
+ draw()
+ peer=new Peer(i?undefined:key,{config:{iceServers:[{urls:'stun:stun.l.google.com:19302'}]}})
+ peer.on('connection',l=>{if(me||online)return l.close();bind(l)})
+ peer.on('error',e=>{if(e.type==='unavailable-id')$('statusLine').textContent='Kapetan već postoji'
+ if(e.type==='peer-unavailable'&&!online)c=null})
+ function retry(){if(peer.disconnected&&!peer.destroyed)peer.reconnect()
+ if(i&&peer.open&&!c)bind(peer.connect(key,{reliable:true}))}
+ peer.on('open',retry);setInterval(retry,2500)
+}
+function draw(){
+ $('statusLine').textContent=(me?'IGRAČ 2':'KAPETAN')+(online?' • SPOJENI':' • ČEKANJE')
+ if(!online||!s){app.innerHTML='<article><h2>'+ (me?'Spajanje s kapetanom…':'Čekam drugog igrača…')+'</h2><p>Otvorite isti link na oba mobitela. Jedan bira kapetana, drugi se pridružuje.</p><button onclick="share()">Pošalji link</button><button onclick="back()">Natrag</button></article>';return}
+ let i=me,j=1-i,prep=!s.ready.every(Boolean),end=s.win!==null,mine=s.turn===i
+ let target=prep||(!end&&!mine)||own?i:j
+ let h=prep?s.ready[i]?'Čekam protivnika…':'Tvoja flota':end?s.win===i?'Pobjeda! 🏆':'Flota je potonula':mine?'Tvoj potez':'Protivnik gađa'
+ let g='<i></i>'+Array.from({length:10},(_,k)=>'<i>'+(k+1)+'</i>').join('')
+ for(let x=0;x<100;x++){
+ if(x%10===0)g+='<i>ABCDEFGHIJ'.slice(0,3)+'ABCDEFGHIJ'[x/10]+'</i>'
+ let r=s.f[target].find(r=>r.includes(x)),shot=s.shots[target].includes(x)
+ let cl=shot?r?down(target,r)?'dead':'hit':'miss':r&&(target===i||end)?'ship':''
+ g+='<button class="'+cl+'" '+(target===j&&!end&&!shot?'onclick="act(\'fire\','+x+')"':'')+'>'+(shot?r?'×':'•':'')+'</button>'
+ }
+ app.innerHTML='<h2>'+h+'</h2><p>'+(prep?'5 brodova · 17 polja · pogodak daje još jedan pucanj':(s.msg||'Odaberi polje')+' · '+(target===i?'Tvoja flota':'Protivnička flota'))+'</p><section>'+g+'</section><footer><span>Ti <b>'+left(i)+'/5</b></span><span>× pogodak　• more</span><span>Protivnik <b>'+left(j)+'/5</b></span></footer><nav>'+
+ (prep?s.ready[i]?'':'<button onclick="act(\'mix\')">⤨ Promiješaj</button><button class="hot" onclick="act(\'ready\')">Spreman!</button>':end?'<button class="hot" onclick="own=false;act(\'again\')">Još jednu</button>':mine?'<button onclick="own=!own;draw()">'+(own?'Natrag na gađanje':'Pogledaj svoju flotu')+'</button>':'')+'</nav>'
+ if(prep)own=false
+}
+function back(){sessionStorage.removeItem(key);location.reload()}
+function share(){if(navigator.share)navigator.share({url:location.href});else prompt('Kopiraj link',location.href)}
+if(sessionStorage.getItem(key)!==null)start(+sessionStorage.getItem(key))
+else app.innerHTML=`<article><svg viewBox="0 0 300 150"><circle cx="191" cy="72" r="63" fill="#ff9966"/><path fill="#d9f6fc" d="M88 89V62h26V42h41v20h22v27M131 42V14h4v28"/><path fill="#54e9ce" d="M16 83h190l75-20-45 60H50Z"/><path stroke="#124563" stroke-width="8" d="M70 99h107"/><path fill="none" stroke="#52cbea" stroke-width="7" d="M9 123q24-17 47 0t47 0t47 0t47 0t47 0t47 0M58 141h185"/></svg><h1>Potapanje<br>brodova</h1><p>Otvorite isti link i odaberite različite uloge.</p><button class="hot" onclick="start(0)">Ja sam kapetan</button><button onclick="start(1)">Pridruži se</button><button onclick="share()">Pošalji link</button></article>`
+</script></html>
