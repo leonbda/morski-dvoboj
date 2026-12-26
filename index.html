@@ -6,10 +6,14 @@ header,nav,footer{display:flex;align-items:center;justify-content:space-between}
 <header>⚓ MORSKI DVOBOJ <small id="statusLine">ZA DVOJE</small></header><main id="app"></main>
 <script src="qr.js"></script><script src="peer.js"></script><script>
 const $=id=>document.getElementById(id), app=$('app')
-const joining=location.hash.endsWith('/join')
-if(joining)history.replaceState(null,'',location.href.slice(0,-5))
-if(!/^#[a-z0-9-]{12,60}$/i.test(location.hash))location.replace('#'+crypto.randomUUID())
-const key='dvoboj-'+location.hash.slice(1),sizes=[5,4,3,3,2]
+const inviteId=new URLSearchParams(location.search).get('join')
+const valid=id=>/^[a-z0-9-]{12,60}$/i.test(id)
+const fragment=location.hash.slice(1).replace(/\/join$/,'')
+const joining=valid(inviteId)||(valid(fragment)&&location.hash.endsWith('/join'))
+const room=valid(inviteId)?inviteId:valid(fragment)?fragment:crypto.randomUUID()
+const base=location.href.split(/[?#]/)[0]
+history.replaceState(null,'',base+'?v=3#'+room)
+const key='dvoboj-'+room,sizes=[5,4,3,3,2]
 let me,peer,c,s,own=false,online=false
 function fleet(){
  let f=[]
@@ -69,7 +73,7 @@ function draw(){
  $('statusLine').textContent=(me?'IGRAČ 2':'KAPETAN')+(online?' • SPOJENI':' • ČEKANJE')
  if(!online||!s){
  app.innerHTML='<article>'+(me?'<h2>Spajanje s kapetanom…</h2>':'<h2>Čekam drugog igrača…</h2><p>Drugim mobitelom skenirajte kod i otvorite link.</p><canvas id="invite" style="width:min(100%,300px);border-radius:14px"></canvas>')+'<button onclick="back()">Natrag</button></article>'
- if(!me)QRCode.toCanvas($('invite'),location.href+'/join',{scale:10,margin:4})
+ if(!me)QRCode.toCanvas($('invite'),base+'?join='+room,{scale:10,margin:4})
  return
  }
  let i=me,j=1-i,prep=!s.ready.every(Boolean),end=s.win!==null,mine=s.turn===i
