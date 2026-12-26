@@ -11,6 +11,17 @@ header,nav,footer{display:flex;align-items:center;justify-content:space-between}
 #invite{width:min(100%,260px,60svh)!important;margin:4px auto}
 .waiting button{padding:7px}
 }
+
+section button.hit,section button.dead{animation:none}
+section .impact,section .aim{position:relative;z-index:2;outline:2px solid white;outline-offset:1px}
+.impact{--wave:#ffba51;box-shadow:0 0 18px var(--wave)}
+.impact.miss{--wave:#65e7ff;background:#187ea5;color:white}
+.impact:before,.impact:after,.aim:before{content:"";position:absolute;inset:0;border:3px solid var(--wave,#fff);border-radius:50%;pointer-events:none;animation:ripple .72s ease-out both}
+.impact:after{animation-delay:.28s}
+.aim:before{animation:lock .55s infinite alternate}
+@keyframes ripple{from{transform:scale(.3);background:var(--wave)}to{transform:scale(2.4);opacity:0}}
+@keyframes lock{from{transform:scale(1.3)}to{transform:scale(.5)}}
+@media(prefers-reduced-motion:reduce){.impact:before,.impact:after,.aim:before{animation:none}}
 </style>
 <header>⚓ MORSKI DVOBOJ <small id="statusLine">ZA DVOJE</small></header><main id="app"></main>
 <script src="qr.js"></script><script src="mqtt.min.js"></script><script>
@@ -21,7 +32,7 @@ const fragment=location.hash.slice(1).replace(/\/join$/,'')
 const joining=valid(inviteId)||(valid(fragment)&&location.hash.endsWith('/join'))
 const room=valid(inviteId)?inviteId:valid(fragment)?fragment:crypto.randomUUID()
 const base=location.href.split(/[?#]/)[0]
-history.replaceState(null,'',base+'?v=5#'+room)
+history.replaceState(null,'',base+'?v=6#'+room)
 const key='dvoboj-'+room,sizes=[5,4,3,3,2]
 let me,s,own=false,online=false
 function fleet(){
@@ -46,14 +57,15 @@ function applyAction(i,a,x,rev,round){
  else if(a==='fire'&&s.win===null&&s.ready.every(Boolean)&&s.turn===i&&Number.isInteger(x)&&x>=0&&x<100&&!s.shots[j].includes(x)){
  s.shots[j].push(x)
  let r=s.f[j].find(r=>r.includes(x))
- s.msg='ABČDEFGHIJ'.replace('Č','C')[Math.floor(x/10)]+(x%10+1)+' · '+(!r?'Promašaj':down(j,r)?'Potopljen!':'Pogodak!')
+ s.last={x,target:j,hit:!!r}
+ s.msg='ABCDEFGHIJ'[Math.floor(x/10)]+(x%10+1)+' · '+(!r?'Promašaj':down(j,r)?'Potopljen!':'Pogodak!')
  if(!r)s.turn=j
  if(!left(j))s.win=i
  }else return
  s.seq=seq+1
  s.rev=crypto.randomUUID()
  localStorage.setItem(key,JSON.stringify(s))
- sync();draw()
+ sync();presentShot(a==='fire')
 }
 
 const links=[], enc=new TextEncoder()
@@ -67,8 +79,26 @@ async function send(value){
  for(const l of links)if(l.connected)l.publish(channel+me,packet)
 }
 function sync(){send(s)}
+let impact=null,animationTimer,pendingTimer,pending=false
+function presentShot(play){
+ clearTimeout(animationTimer)
+ clearTimeout(pendingTimer)
+ pending=false
+ impact=play?s.last:null
+ if(impact){
+ own=false
+ animationTimer=setTimeout(()=>{impact=null;draw()},impact.hit?1200:1600)
+ }
+ draw()
+}
 function act(a,x){
- if(!online)return
+ if(!online||pending||impact)return
+ if(me&&a==='fire'){
+ pending=true
+ document.querySelectorAll('section button')[x].classList.add('aim')
+ app.querySelector('h2').textContent='Pucanj…'
+ pendingTimer=setTimeout(()=>{pending=false;draw()},4500)
+ }
  if(me)send({a,x,rev:s.rev,round:s.round})
  else applyAction(0,a,x,s.rev)
 }
@@ -84,7 +114,7 @@ async function receive(topic,packet){
  online=true;timeout=false
  const v=msg.value
  if(me){
- if(!s||v.seq>s.seq){s=v;draw()}
+ if(!s||v.seq>s.seq){const play=s&&v.round===s.round&&v.last;s=v;presentShot(play)}
  else if(first)draw()
  }else{
  if(first)draw()
@@ -126,17 +156,18 @@ function draw(){
  return
  }
  let i=me,j=1-i,prep=!s.ready.every(Boolean),end=s.win!==null,mine=s.turn===i
- let target=prep||(!end&&!mine)||own?i:j
- let h=prep?s.ready[i]?'Čekam protivnika…':'Tvoja flota':end?s.win===i?'Pobjeda! 🏆':'Flota je potonula':mine?'Tvoj potez':'Protivnik gađa'
+ let target=impact?impact.target:prep||(!end&&!mine)||own?i:j
+ let h=impact?s.msg:prep?s.ready[i]?'Čekam protivnika…':'Tvoja flota':end?s.win===i?'Pobjeda! 🏆':'Flota je potonula':mine?'Tvoj potez':'Protivnik gađa'
  let g='<i></i>'+Array.from({length:10},(_,k)=>'<i>'+(k+1)+'</i>').join('')
  for(let x=0;x<100;x++){
  if(x%10===0)g+='<i>ABCDEFGHIJ'.slice(0,3)+'ABCDEFGHIJ'[x/10]+'</i>'
  let r=s.f[target].find(r=>r.includes(x)),shot=s.shots[target].includes(x)
  let cl=shot?r?down(target,r)?'dead':'hit':'miss':r&&(target===i||end)?'ship':''
- g+='<button class="'+cl+'" '+(target===j&&!end&&!shot?'onclick="act(\'fire\','+x+')"':'')+'>'+(shot?r?'×':'•':'')+'</button>'
+ if(impact&&x===impact.x)cl+=' impact'
+ g+='<button class="'+cl+'" '+(!impact&&target===j&&!end&&!shot?'onclick="act(\'fire\','+x+')"':'')+'>'+(shot?r?'×':'•':'')+'</button>'
  }
- app.innerHTML='<h2>'+h+'</h2><p>'+(prep?'5 brodova · 17 polja · pogodak daje još jedan pucanj':(s.msg||'Odaberi polje')+' · '+(target===i?'Tvoja flota':'Protivnička flota'))+'</p><section>'+g+'</section><footer><span>Ti <b>'+left(i)+'/5</b></span><span>× pogodak　• more</span><span>Protivnik <b>'+left(j)+'/5</b></span></footer><nav>'+
- (prep?s.ready[i]?'':'<button onclick="act(\'mix\')">⤨ Promiješaj</button><button class="hot" onclick="act(\'ready\')">Spreman!</button>':end?'<button class="hot" onclick="own=false;act(\'again\')">Još jednu</button>':mine?'<button onclick="own=!own;draw()">'+(own?'Natrag na gađanje':'Pogledaj svoju flotu')+'</button>':'')+'</nav>'
+ app.innerHTML='<h2>'+h+'</h2><p>'+(impact?(target===i?'Protivnikov pucanj · Tvoja flota':'Tvoj pucanj · Protivnička flota'):prep?'5 brodova · 17 polja · pogodak daje još jedan pucanj':(s.msg||'Odaberi polje')+' · '+(target===i?'Tvoja flota':'Protivnička flota'))+'</p><section>'+g+'</section><footer><span>Ti <b>'+left(i)+'/5</b></span><span>× pogodak　• more</span><span>Protivnik <b>'+left(j)+'/5</b></span></footer><nav>'+
+ (impact?'':prep?s.ready[i]?'':'<button onclick="act(\'mix\')">⤨ Promiješaj</button><button class="hot" onclick="act(\'ready\')">Spreman!</button>':end?'<button class="hot" onclick="own=false;act(\'again\')">Još jednu</button>':mine?'<button onclick="own=!own;draw()">'+(own?'Natrag na gađanje':'Pogledaj svoju flotu')+'</button>':'')+'</nav>'
  if(prep)own=false
 }
 function back(){sessionStorage.removeItem(key);location.reload()}
