@@ -2,6 +2,15 @@
 <style>
 *{box-sizing:border-box;touch-action:manipulation}body{margin:auto;max-width:480px;min-height:100svh;background:radial-gradient(ellipse at top,#124563,transparent 70%),#051624;color:#eefaff;font:16px system-ui;text-align:center;padding:16px}
 header,nav,footer{display:flex;align-items:center;justify-content:space-between}header{font-weight:900;letter-spacing:1px;font-size:14px}small,p{color:#a7cbda}small{font-size:11px}h1{font-size:40px;line-height:1;margin:24px 0}h2{margin:16px 0 4px}p{margin:6px 0 16px;font-size:14px}button{background:#16415a;color:white;font:700 16px system-ui;border:none;border-radius:14px;padding:14px;cursor:pointer}button:active{transform:scale(.96)}button.hot{background:#53eed0;color:#042737}button:disabled{opacity:.55}nav{gap:8px;margin:12px 0}nav button{flex:1}article{padding-top:8vh}article button{width:100%;margin:5px 0}svg{width:80%;max-width:260px}section{display:grid;grid-template-columns:16px repeat(10,1fr);gap:3px;align-items:center;margin:auto;max-width:54svh}i{font:600 11px system-ui;color:#91bfd5}section button{padding:0;aspect-ratio:1;border-radius:5px;background:#12415e;box-shadow:inset 0 1px #ffffff18;font-size:18px}button.ship{background:#52c9be}button.miss{background:#0e2b40;color:#86aebe}button.hit,button.dead{background:#ff714f;color:#421909;animation:pop .32s}button.dead{background:#983f36;color:white}footer{margin:14px 0;font-size:13px;color:#a7cbda}b{color:#53eed0}@keyframes pop{50%{transform:scale(1.15)}}a{color:#9bc5db;font-size:13px}
+
+.waiting{padding-top:2svh}
+#invite{display:block;margin:10px auto;border-radius:12px;width:min(100%,280px,48svh)!important;height:auto!important}
+@media(max-height:480px){
+.waiting{padding:0}
+.waiting h2,.waiting p{display:none}
+#invite{width:min(100%,260px,60svh)!important;margin:4px auto}
+.waiting button{padding:7px}
+}
 </style>
 <header>⚓ MORSKI DVOBOJ <small id="statusLine">ZA DVOJE</small></header><main id="app"></main>
 <script src="qr.js"></script><script src="peer.js"></script><script>
@@ -12,7 +21,7 @@ const fragment=location.hash.slice(1).replace(/\/join$/,'')
 const joining=valid(inviteId)||(valid(fragment)&&location.hash.endsWith('/join'))
 const room=valid(inviteId)?inviteId:valid(fragment)?fragment:crypto.randomUUID()
 const base=location.href.split(/[?#]/)[0]
-history.replaceState(null,'',base+'?v=3#'+room)
+history.replaceState(null,'',base+'?v=4#'+room)
 const key='dvoboj-'+room,sizes=[5,4,3,3,2]
 let me,peer,c,s,own=false,online=false
 function fleet(){
@@ -72,7 +81,7 @@ function start(i){
 function draw(){
  $('statusLine').textContent=(me?'IGRAČ 2':'KAPETAN')+(online?' • SPOJENI':' • ČEKANJE')
  if(!online||!s){
- app.innerHTML='<article>'+(me?'<h2>Spajanje s kapetanom…</h2>':'<h2>Čekam drugog igrača…</h2><p>Drugim mobitelom skenirajte kod i otvorite link.</p><canvas id="invite" style="width:min(100%,300px);border-radius:14px"></canvas>')+'<button onclick="back()">Natrag</button></article>'
+ app.innerHTML='<article class="waiting">'+(me?'<h2>Spajanje s kapetanom…</h2>':'<h2>Čekam drugog igrača…</h2><p>Drugim mobitelom skenirajte kod i otvorite link.</p><canvas id="invite"></canvas>')+'<button onclick="back()">Natrag</button></article>'
  if(!me)QRCode.toCanvas($('invite'),base+'?join='+room,{scale:10,margin:4})
  return
  }
